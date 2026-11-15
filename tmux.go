@@ -51,8 +51,8 @@ func (t tmux) killSession(session string) error {
 }
 
 // createSession builds a detached session with windows in order and selects
-// the first one. A partially built session is removed on failure.
-func (t tmux) createSession(session, directory string, windows []window) (err error) {
+// windows[focus]. A partially built session is removed on failure.
+func (t tmux) createSession(session, directory string, windows []window, focus int) (err error) {
 	info, err := t.run("new-session", "-d", "-P", "-F", "#{session_id} #{window_id}",
 		"-s", session, "-n", windows[0].name, "-c", directory)
 	if err != nil {
@@ -67,6 +67,8 @@ func (t tmux) createSession(session, directory string, windows []window) (err er
 		}
 	}()
 
+	focusID := firstWindowID
+
 	// Windows are targeted by ID so names may contain spaces, dots, or colons.
 	for index, w := range windows {
 		windowID := firstWindowID
@@ -77,6 +79,10 @@ func (t tmux) createSession(session, directory string, windows []window) (err er
 			if err != nil {
 				return err
 			}
+		}
+
+		if index == focus {
+			focusID = windowID
 		}
 
 		if w.command == "" {
@@ -92,7 +98,7 @@ func (t tmux) createSession(session, directory string, windows []window) (err er
 		}
 	}
 
-	_, err = t.run("select-window", "-t", firstWindowID)
+	_, err = t.run("select-window", "-t", focusID)
 
 	return err
 }

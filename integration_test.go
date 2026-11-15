@@ -284,18 +284,23 @@ func TestMissingDependencyCreatesNoSession(t *testing.T) {
 	}
 }
 
-func TestTexrcReplacesBuiltInLayout(t *testing.T) {
+func TestConfigReplacesBuiltInLayout(t *testing.T) {
 	s := newSandbox(t, allStubs...)
 	directory := s.project("custom", map[string]string{
 		"package.json": `{"scripts": {"watch": "vite build --watch"}}`,
-		".texrc": "# Windows open in this order.\r\n" +
+		".tex.yml": "# Windows open in this order.\r\n" +
 			"\r\n" +
-			"main editor: vim .\r\n" +
+			"windows:\r\n" +
+			"  - name: main editor\r\n" +
+			"    command: vim .\r\n" +
 			"  # indented comment\r\n" +
-			"queue: php artisan queue:work\r\n" +
-			"shell:\r\n" +
-			"v1.2 api: npm run dev\r\n" +
-			"notes: vim notes.md # shell comment",
+			"  - name: queue\r\n" +
+			"    command: php artisan queue:work\r\n" +
+			"  - name: shell\r\n" +
+			"  - name: v1.2 api\r\n" +
+			"    command: npm run dev\r\n" +
+			"  - name: notes\r\n" +
+			"    command: vim notes.md",
 	})
 	s.gitInit(directory)
 
@@ -305,23 +310,36 @@ func TestTexrcReplacesBuiltInLayout(t *testing.T) {
 	s.waitForStubCalls("vim .", "php artisan queue:work", "npm run dev", "vim notes.md")
 }
 
-func TestTexrcErrorsCreateNoSession(t *testing.T) {
+func TestConfigFocus(t *testing.T) {
+	s := newSandbox(t)
+	directory := s.project("focused", map[string]string{
+		".tex.yml": "focus: logs\nwindows:\n  - name: editor\n  - name: logs\n  - name: shell\n",
+	})
+
+	s.texCreate(directory)
+
+	assertWindows(t, s.windows("focused"), "editor 0", "logs 1", "shell 0")
+}
+
+func TestConfigErrorsCreateNoSession(t *testing.T) {
 	tests := []struct {
 		name    string
 		content string
 		want    string
 	}{
-		{"missing colon", "editor: vim .\nbroken\n", "tex: .texrc:2: expected 'name: command'\n"},
-		{"empty name", ": vim .\n", "tex: .texrc:1: window name is empty\n"},
-		{"duplicate name", "a:\nb:\n  a : vim\n", "tex: .texrc:3: duplicate window 'a'\n"},
-		{"no windows", "# nothing\n\n", "tex: .texrc defines no windows\n"},
-		{"empty file", "", "tex: .texrc defines no windows\n"},
+		{"invalid yaml", "windows:\n  - name: a\n\t- name: b\n", "tex: .tex.yml:2: found a tab character that violates indentation\n"},
+		{"unknown key", "windows:\n  - name: a\n    cmd: vim\n", "tex: .tex.yml:3: unknown key 'cmd'\n"},
+		{"empty name", "windows:\n  - command: vim .\n", "tex: .tex.yml:2: window name is empty\n"},
+		{"duplicate name", "windows:\n  - name: a\n  - name: b\n  - name: a\n", "tex: .tex.yml:4: duplicate window 'a'\n"},
+		{"unknown focus", "focus: b\nwindows:\n  - name: a\n", "tex: .tex.yml:1: focus window 'b' is not defined\n"},
+		{"no windows", "# nothing\n\n", "tex: .tex.yml defines no windows\n"},
+		{"empty file", "", "tex: .tex.yml defines no windows\n"},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			s := newSandbox(t)
-			directory := s.project("broken", map[string]string{".texrc": test.content})
+			directory := s.project("broken", map[string]string{".tex.yml": test.content})
 
 			r := s.tex(directory)
 
@@ -338,13 +356,13 @@ func TestTexrcErrorsCreateNoSession(t *testing.T) {
 	t.Run("unreadable", func(t *testing.T) {
 		s := newSandbox(t)
 		directory := s.project("broken", nil)
-		if err := os.Mkdir(filepath.Join(directory, ".texrc"), 0o755); err != nil {
+		if err := os.Mkdir(filepath.Join(directory, ".tex.yml"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 
 		r := s.tex(directory)
 
-		if r.code != 1 || r.stderr != "tex: cannot read .texrc\n" {
+		if r.code != 1 || r.stderr != "tex: cannot read .tex.yml\n" {
 			t.Errorf("got code %d, stderr %q", r.code, r.stderr)
 		}
 
@@ -354,12 +372,103 @@ func TestTexrcErrorsCreateNoSession(t *testing.T) {
 	})
 }
 
-func TestExistingSessionIsAttachedUnchanged(t *testing.T) {
+// Without stubs, none of the layout's tools are installed: init must not need
+// them, and the session built from its file must not check for them.
+func TestInitWritesDetectedLayout(t *testing.T) {
 	s := newSandbox(t)
-	directory := s.project("reuse", map[string]string{".texrc": "one:\n"})
+	directory := s.project("initme", map[string]string{
+		"package.json":  `{"scripts": {"dev": "vite", "watch": "vite build --watch"}}`,
+		"artisan":       "",
+		"composer.json": `{"require": {"laravel/horizon": "^5"}}`,
+	})
+	s.gitInit(directory)
+
+	r := s.tex(directory, "init")
+
+	if r.code != 0 || r.stdout != "Created .tex.yml.\n" || r.stderr != "" {
+		t.Fatalf("init: code %d, stdout %q, stderr %q", r.code, r.stdout, r.stderr)
+	}
+
+	if s.hasSession("initme") {
+		t.Error("init created a session")
+	}
+
+	content, err := os.ReadFile(filepath.Join(directory, ".tex.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := configHeader + "\n" +
+		"windows:\n" +
+		"  - name: editor\n" +
+		"    command: vim .\n" +
+		"  - name: opencode\n" +
+		"    command: opencode\n" +
+		"  - name: terminal\n" +
+		"  - name: lazygit\n" +
+		"    command: lazygit\n" +
+		"  - name: watch\n" +
+		"    command: npm run watch\n" +
+		"  - name: logs\n" +
+		"    command: tail -f storage/logs/laravel.log\n" +
+		"  - name: horizon\n" +
+		"    command: php artisan horizon\n"
+
+	if string(content) != want {
+		t.Errorf(".tex.yml =\n%s\nwant\n%s", content, want)
+	}
+
 	s.texCreate(directory)
 
-	writeFile(t, directory, ".texrc", "one:\ntwo:\n")
+	assertWindows(t, s.windows("initme"),
+		"editor 1", "opencode 0", "terminal 0", "lazygit 0", "watch 0", "logs 0", "horizon 0")
+}
+
+func TestInitKeepsExistingConfig(t *testing.T) {
+	existing := "windows:\n  - name: mine\n"
+
+	for name, files := range map[string]map[string]string{
+		"valid":                {".tex.yml": existing},
+		"invalid package.json": {".tex.yml": existing, "package.json": "{"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSandbox(t)
+			directory := s.project("keep", files)
+
+			r := s.tex(directory, "init")
+
+			if r.code != 1 || r.stdout != "" || r.stderr != "tex: .tex.yml already exists\n" {
+				t.Errorf("init: code %d, stdout %q, stderr %q", r.code, r.stdout, r.stderr)
+			}
+
+			if content, _ := os.ReadFile(filepath.Join(directory, ".tex.yml")); string(content) != existing {
+				t.Errorf(".tex.yml changed to %q", content)
+			}
+		})
+	}
+}
+
+func TestInitInvalidPackageJSON(t *testing.T) {
+	s := newSandbox(t)
+	directory := s.project("badpkg", map[string]string{"package.json": "{"})
+
+	r := s.tex(directory, "init")
+
+	if r.code != 1 || r.stderr != "tex: unable to parse package.json.\n" {
+		t.Errorf("init: code %d, stderr %q", r.code, r.stderr)
+	}
+
+	if _, err := os.Lstat(filepath.Join(directory, ".tex.yml")); err == nil {
+		t.Error(".tex.yml was written")
+	}
+}
+
+func TestExistingSessionIsAttachedUnchanged(t *testing.T) {
+	s := newSandbox(t)
+	directory := s.project("reuse", map[string]string{".tex.yml": "windows:\n  - name: one\n"})
+	s.texCreate(directory)
+
+	writeFile(t, directory, ".tex.yml", "windows:\n  - name: one\n  - name: two\n")
 	r := s.tex(directory)
 
 	if r.stdout != "Attaching to existing session 'reuse'...\n" {
@@ -371,7 +480,7 @@ func TestExistingSessionIsAttachedUnchanged(t *testing.T) {
 
 func TestStop(t *testing.T) {
 	s := newSandbox(t)
-	directory := s.project("stopme", map[string]string{".texrc": "one:\n"})
+	directory := s.project("stopme", map[string]string{".tex.yml": "windows:\n  - name: one\n"})
 	s.texCreate(directory)
 
 	if r := s.tex(directory, "stop"); r.code != 0 || r.stdout != "Session 'stopme' stopped.\n" {
@@ -393,7 +502,7 @@ func TestSessionNamesMatchExactly(t *testing.T) {
 		t.Fatalf("new-session: %v: %s", err, output)
 	}
 
-	directory := s.project("foo", map[string]string{".texrc": "one:\n"})
+	directory := s.project("foo", map[string]string{".tex.yml": "windows:\n  - name: one\n"})
 
 	if r := s.tex(directory, "stop"); r.stdout != "No session 'foo' running.\n" {
 		t.Errorf("stop: stdout %q", r.stdout)
@@ -412,7 +521,7 @@ func TestSessionNamesMatchExactly(t *testing.T) {
 
 func TestCommandsAreTypedLiterally(t *testing.T) {
 	s := newSandbox(t, "vim")
-	directory := s.project("literal", map[string]string{".texrc": "keys: vim -n Enter C-c\ndash: -t x --help\n"})
+	directory := s.project("literal", map[string]string{".tex.yml": "windows:\n  - name: keys\n    command: vim -n Enter C-c\n  - name: dash\n    command: -t x --help\n"})
 
 	s.texCreate(directory)
 
@@ -437,8 +546,8 @@ func TestUsage(t *testing.T) {
 	s := newSandbox(t)
 	directory := s.project("usage", nil)
 
-	for _, args := range [][]string{{"bogus"}, {"stop", "extra"}} {
-		if r := s.tex(directory, args...); r.code != 1 || r.stderr != "Usage: tex [stop]\n" {
+	for _, args := range [][]string{{"bogus"}, {"stop", "extra"}, {"init", "extra"}} {
+		if r := s.tex(directory, args...); r.code != 1 || r.stderr != "Usage: tex [init|stop]\n" {
 			t.Errorf("tex %v: code %d, stderr %q", args, r.code, r.stderr)
 		}
 	}

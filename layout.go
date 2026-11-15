@@ -17,8 +17,25 @@ type lookPathFunc func(file string) (string, error)
 // defaultLayout returns the built-in windows for directory, after checking
 // that every command they run is installed.
 func defaultLayout(directory string, lookPath lookPathFunc) ([]window, error) {
-	required := []string{"vim", "opencode"}
-	windows := []window{
+	windows, required, err := detectLayout(directory, lookPath)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, name := range required {
+		if _, err := lookPath(name); err != nil {
+			return nil, fmt.Errorf("%s is required.", name)
+		}
+	}
+
+	return windows, nil
+}
+
+// detectLayout returns the built-in windows for directory and the commands
+// they need, in the order they should be checked.
+func detectLayout(directory string, lookPath lookPathFunc) (windows []window, required []string, err error) {
+	required = []string{"vim", "opencode"}
+	windows = []window{
 		{name: "editor", command: "vim ."},
 		{name: "opencode", command: "opencode"},
 		{name: "terminal"},
@@ -31,7 +48,7 @@ func defaultLayout(directory string, lookPath lookPathFunc) ([]window, error) {
 
 	script, err := packageScript(directory)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	if script != "" {
@@ -55,13 +72,7 @@ func defaultLayout(directory string, lookPath lookPathFunc) ([]window, error) {
 		}
 	}
 
-	for _, name := range required {
-		if _, err := lookPath(name); err != nil {
-			return nil, fmt.Errorf("%s is required.", name)
-		}
-	}
-
-	return windows, nil
+	return windows, required, nil
 }
 
 func inGitWorktree(directory string, lookPath lookPathFunc) bool {

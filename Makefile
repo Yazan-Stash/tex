@@ -4,6 +4,7 @@ GOARCH := $(shell uname -m | sed -e 's/x86_64/amd64/' -e 's/aarch64/arm64/')
 DOCKER_RUN := docker run --rm \
 	-v "$(CURDIR)":/src \
 	-v tex-go-build-cache:/root/.cache/go-build \
+	-v tex-go-mod-cache:/go/pkg/mod \
 	-e GOFLAGS=-buildvcs=false \
 	$(IMAGE)
 

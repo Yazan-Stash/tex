@@ -2,6 +2,7 @@
 // directory it is run from.
 //
 //	tex        Create the current directory's session, or attach if it exists.
+//	tex init   Write the detected layout to .tex.yml for editing.
 //	tex stop   Stop the current directory's session.
 package main
 
@@ -16,7 +17,7 @@ import (
 	"unicode"
 )
 
-const usage = "Usage: tex [stop]"
+const usage = "Usage: tex [init|stop]"
 
 var errUsage = errors.New(usage)
 
@@ -46,6 +47,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 func execute(args []string, stdout io.Writer) error {
+	// init only writes a file, so it needs neither tmux nor the layout's tools.
+	if len(args) == 1 && args[0] == "init" {
+		return initConfig(stdout)
+	}
+
 	tmuxPath, err := exec.LookPath("tmux")
 	if err != nil {
 		return errors.New("tmux is required.")
@@ -79,17 +85,43 @@ func execute(args []string, stdout io.Writer) error {
 		return t.attach(session)
 	}
 
-	windows, err := loadLayout(directory)
+	windows, focus, err := loadLayout(directory)
 	if err != nil {
 		return err
 	}
 
-	if err := t.createSession(session, directory, windows); err != nil {
+	if err := t.createSession(session, directory, windows, focus); err != nil {
 		return err
 	}
 
 	// A failed attach (no terminal, nested tmux) leaves the new session running.
 	return t.attach(session)
+}
+
+// initConfig writes the built-in layout detected for the current directory to
+// .tex.yml.
+func initConfig(stdout io.Writer) error {
+	directory, err := currentDirectory()
+	if err != nil {
+		return err
+	}
+
+	if _, err := os.Lstat(filepath.Join(directory, configFile)); err == nil {
+		return errConfigExists
+	}
+
+	windows, _, err := detectLayout(directory, exec.LookPath)
+	if err != nil {
+		return err
+	}
+
+	if err := writeConfig(directory, windows); err != nil {
+		return err
+	}
+
+	fmt.Fprintf(stdout, "Created %s.\n", configFile)
+
+	return nil
 }
 
 // currentDirectory returns the physical working directory, like `pwd -P`.
@@ -120,13 +152,15 @@ func sessionName(directory string) string {
 	}, filepath.Base(directory))
 }
 
-// loadLayout returns the windows from .texrc when it exists, and the built-in
-// layout otherwise.
-func loadLayout(directory string) ([]window, error) {
-	windows, found, err := readTexrc(directory)
+// loadLayout returns the windows from .tex.yml when it exists, and the
+// built-in layout otherwise, with the index of the window to focus.
+func loadLayout(directory string) ([]window, int, error) {
+	windows, focus, found, err := readConfig(directory)
 	if found || err != nil {
-		return windows, err
+		return windows, focus, err
 	}
 
-	return defaultLayout(directory, exec.LookPath)
+	windows, err = defaultLayout(directory, exec.LookPath)
+
+	return windows, 0, err
 }
