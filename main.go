@@ -1,9 +1,11 @@
 // Command tex creates or attaches to a tmux development session for the exact
 // directory it is run from.
 //
-//	tex        Create the current directory's session, or attach if it exists.
-//	tex init   Write the detected layout to .tex.yml for editing.
-//	tex stop   Stop the current directory's session.
+//	tex          Create the current directory's session, or attach if it exists.
+//	tex init     Write the detected layout to .tex.yml for editing.
+//	tex stop     Stop the current directory's session.
+//	tex update   Replace a release binary with the latest GitHub release.
+//	tex version  Print the version (also -v and --version).
 package main
 
 import (
@@ -17,7 +19,7 @@ import (
 	"unicode"
 )
 
-const usage = "Usage: tex [init|stop]"
+const usage = "Usage: tex [init|stop|update|version]"
 
 var errUsage = errors.New(usage)
 
@@ -47,9 +49,23 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 func execute(args []string, stdout io.Writer) error {
-	// init only writes a file, so it needs neither tmux nor the layout's tools.
-	if len(args) == 1 && args[0] == "init" {
-		return initConfig(stdout)
+	// These commands need neither tmux nor the layout's tools.
+	if len(args) == 1 {
+		switch args[0] {
+		case "init":
+			return initConfig(stdout)
+		case "version", "-v", "--version":
+			fmt.Fprintf(stdout, "tex %s\n", version)
+
+			return nil
+		case "update":
+			u, err := newUpdater()
+			if err != nil {
+				return err
+			}
+
+			return u.update(stdout)
+		}
 	}
 
 	tmuxPath, err := exec.LookPath("tmux")

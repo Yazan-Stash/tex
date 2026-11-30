@@ -546,9 +546,31 @@ func TestUsage(t *testing.T) {
 	s := newSandbox(t)
 	directory := s.project("usage", nil)
 
-	for _, args := range [][]string{{"bogus"}, {"stop", "extra"}, {"init", "extra"}} {
-		if r := s.tex(directory, args...); r.code != 1 || r.stderr != "Usage: tex [init|stop]\n" {
+	for _, args := range [][]string{{"bogus"}, {"stop", "extra"}, {"init", "extra"}, {"version", "extra"}, {"update", "extra"}} {
+		if r := s.tex(directory, args...); r.code != 1 || r.stderr != "Usage: tex [init|stop|update|version]\n" {
 			t.Errorf("tex %v: code %d, stderr %q", args, r.code, r.stderr)
 		}
+	}
+}
+
+func TestVersion(t *testing.T) {
+	s := newSandbox(t)
+	directory := s.project("version", nil)
+
+	// The test binary is built without -ldflags, so it is a development build.
+	for _, arg := range []string{"version", "-v", "--version"} {
+		if r := s.tex(directory, arg); r.code != 0 || r.stdout != "tex dev\n" || r.stderr != "" {
+			t.Errorf("tex %s: code %d, stdout %q, stderr %q", arg, r.code, r.stdout, r.stderr)
+		}
+	}
+}
+
+func TestUpdateRefusesDevelopmentBuild(t *testing.T) {
+	s := newSandbox(t)
+	directory := s.project("update", nil)
+
+	r := s.tex(directory, "update")
+	if r.code != 1 || r.stderr != "tex: development build; update with git pull && make build\n" {
+		t.Errorf("tex update: code %d, stdout %q, stderr %q", r.code, r.stdout, r.stderr)
 	}
 }

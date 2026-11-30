@@ -13,16 +13,34 @@ Keep the command generic. Do not add assumptions tied to one application or repo
 ## Command Interface
 
 ```text
-tex        Create the current directory's session, or attach if it exists.
-tex init   Write the detected built-in layout to .tex.yml for editing.
-tex stop   Stop the current directory's session.
+tex          Create the current directory's session, or attach if it exists.
+tex init     Write the detected built-in layout to .tex.yml for editing.
+tex stop     Stop the current directory's session.
+tex update   Replace a release binary with the latest GitHub release.
+tex version  Print `tex <version>`. Also `tex -v` and `tex --version`.
 ```
+
+Any other arguments print `Usage: tex [init|stop|update|version]` and exit 1. `init`, `update` and `version` do not require tmux.
 
 The project directory is the exact physical current working directory, not the Git root. The session name is the directory basename with every character other than letters, digits, `_` and `-` replaced by underscores. Basename collisions are accepted behavior.
 
 All tmux commands that target a session by name use the exact-match form `=name`. A bare name also matches by prefix, so `foo` would resolve to a running `foobar`.
 
 Attachment intentionally replaces the process with plain `tmux attach-session`. Do not switch clients or force nested tmux sessions. Running `tex` from inside tmux may therefore fail with tmux's normal nested-session warning.
+
+## Versions and Updates
+
+`make` stamps the binary with `-X main.version=$(VERSION)`, which defaults to `git describe --tags --always --dirty`. A build from an exact `vX.Y.Z` tag is a release build; anything else (`v1.2.0-3-gabc1234`, `-dirty`, a bare hash, or `dev` when built without `make`) is a development build.
+
+`tex update` (in `update.go`):
+
+- Refuses development builds with `tex: development build; update with git pull && make build`.
+- Reads the latest release tag from the GitHub API for `Yazan-Stash/tex`, without authentication. If it equals the current version, it prints `Already up to date (<version>).`
+- Downloads `checksums.txt` and `tex-<GOOS>-<GOARCH>` from that release and verifies the SHA-256 before touching the installed file.
+- Follows symlinks from the running executable and atomically renames a temporary file from the same directory over the real file, mode `0755`. It prints `Updated tex from <old> to <new>.`
+- Errors: `cannot check latest release: <cause>`, `cannot download <file>: <cause>`, `no checksum for <asset> in <tag>`, `checksum mismatch for <asset>`, `cannot replace <path>: permission denied (try sudo tex update)`, and `cannot replace <path>: <cause>`. Nothing is replaced after any error.
+
+Release tags must be `vX.Y.Z`; other tags publish binaries that consider themselves development builds.
 
 ## Project Layout File
 
@@ -66,10 +84,11 @@ Conditional windows are created in this order:
 
 | File | Responsibility |
 | --- | --- |
-| `main.go` | Arguments, session name, init/stop/attach/create flow, error output |
+| `main.go` | Arguments, session name, init/stop/version/attach/create flow, error output |
 | `config.go` | `.tex.yml` reading, validation, and writing for `tex init` |
 | `layout.go` | Built-in layout detection (`detectLayout`) and dependency checks (`defaultLayout`) |
 | `tmux.go` | All tmux calls |
+| `update.go` | Build version and `tex update` |
 | `*_test.go` | Unit tests, plus `integration_test.go` against a real tmux server |
 
 ## Implementation Constraints
@@ -91,14 +110,16 @@ Every behavior change needs an automated test. Run everything in Docker:
 ```bash
 make test    # gofmt check, go vet, unit tests, tmux integration tests (Linux)
 make build   # cross-compiles ./tex for the host OS and architecture
-make dist    # cross-compiles dist/tex-{darwin,linux}-{amd64,arm64} (git-ignored)
+make dist    # cross-compiles dist/tex-{darwin,linux}-{amd64,arm64} and dist/checksums.txt (git-ignored)
 ```
 
 `./tex` only runs on the OS that built it. To install on another machine, copy the matching `dist/tex-<os>-<arch>` binary instead.
 
-`.github/workflows/build.yml` runs `make test` and `make dist` on every push to `master` and on `v*` tags. Only a `v*` tag publishes the binaries, as a GitHub Release with the four `tex-<os>-<arch>` files attached.
+`.github/workflows/build.yml` runs `make test` and `make dist` on every push to `master` and on `v*` tags. Only a `v*` tag publishes the binaries, as a GitHub Release with the four `tex-<os>-<arch>` files and `checksums.txt` attached. Checkout fetches full history so `git describe` sees the tags.
 
 Integration tests build `tex`, run it in temporary directories against an isolated tmux server (`TMUX_TMPDIR`), and replace `vim`, `opencode`, `lazygit`, `npm`, `php` and `tail` with stubs that log their arguments. Add a case there for any change to session creation, detection, or `.tex.yml` handling.
+
+`update_test.go` serves fake releases with `httptest`; tests never contact GitHub. When changing `tex update`, cover each error message, confirm the installed file is unchanged and no temporary file remains, and confirm a symlinked install keeps its symlink. Docker runs tests as root, which skips the permission test; run it once as a non-root user (`docker run --user 1000:1000 -e HOME=/tmp -e GOCACHE=/tmp/gocache ...`).
 
 When changing detection logic, cover each affected branch, including precedence cases such as a `package.json` containing both `watch` and `dev`.
 

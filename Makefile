@@ -8,6 +8,10 @@ DOCKER_RUN := docker run --rm \
 	-e GOFLAGS=-buildvcs=false \
 	$(IMAGE)
 
+# Release builds are stamped with their tag, others with `git describe` output
+# such as v1.2.0-3-gabc1234-dirty. `tex update` only replaces exact tags.
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+LDFLAGS := -s -w -X main.version=$(VERSION)
 PLATFORMS := darwin/amd64 darwin/arm64 linux/amd64 linux/arm64
 
 .PHONY: build dist test image
@@ -15,18 +19,20 @@ PLATFORMS := darwin/amd64 darwin/arm64 linux/amd64 linux/arm64
 # Cross-compiles ./tex for the host. /usr/local/bin/tex links to it.
 build: image
 	$(DOCKER_RUN) env CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) \
-		go build -trimpath -ldflags='-s -w' -o tex .
+		go build -trimpath -ldflags='$(LDFLAGS)' -o tex .
 
-# Cross-compiles static binaries for every platform to dist/tex-<os>-<arch>.
+# Cross-compiles static binaries for every platform to dist/tex-<os>-<arch>,
+# with their SHA-256 sums in dist/checksums.txt for `tex update`.
 dist: image
 	$(DOCKER_RUN) sh -c '\
 		set -e; \
 		for platform in $(PLATFORMS); do \
 			os=$${platform%/*}; arch=$${platform#*/}; \
 			CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch \
-				go build -trimpath -ldflags="-s -w" -o dist/tex-$$os-$$arch .; \
+				go build -trimpath -ldflags="$(LDFLAGS)" -o dist/tex-$$os-$$arch .; \
 			echo dist/tex-$$os-$$arch; \
-		done'
+		done; \
+		cd dist && sha256sum tex-* > checksums.txt'
 
 # Runs gofmt, go vet, unit tests, and tmux integration tests in Linux.
 test: image

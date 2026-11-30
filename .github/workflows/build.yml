@@ -15,6 +15,8 @@ jobs:
       contents: write # Creates the GitHub Release on version tags.
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # Tags are needed for the `git describe` version.
 
       # Same Docker build and test path as local development.
       - run: make test
@@ -26,4 +28,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" dist/tex-* --title "$TAG" --generate-notes --verify-tag
+        run: gh release create "$TAG" dist/tex-* dist/checksums.txt --title "$TAG" --generate-notes --verify-tag
