@@ -8,12 +8,25 @@ DOCKER_RUN := docker run --rm \
 	-e GOFLAGS=-buildvcs=false \
 	$(IMAGE)
 
-.PHONY: build test image
+PLATFORMS := darwin/amd64 darwin/arm64 linux/amd64 linux/arm64
+
+.PHONY: build dist test image
 
 # Cross-compiles ./tex for the host. /usr/local/bin/tex links to it.
 build: image
 	$(DOCKER_RUN) env CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) \
 		go build -trimpath -ldflags='-s -w' -o tex .
+
+# Cross-compiles static binaries for every platform to dist/tex-<os>-<arch>.
+dist: image
+	$(DOCKER_RUN) sh -c '\
+		set -e; \
+		for platform in $(PLATFORMS); do \
+			os=$${platform%/*}; arch=$${platform#*/}; \
+			CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch \
+				go build -trimpath -ldflags="-s -w" -o dist/tex-$$os-$$arch .; \
+			echo dist/tex-$$os-$$arch; \
+		done'
 
 # Runs gofmt, go vet, unit tests, and tmux integration tests in Linux.
 test: image

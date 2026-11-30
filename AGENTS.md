@@ -91,7 +91,12 @@ Every behavior change needs an automated test. Run everything in Docker:
 ```bash
 make test    # gofmt check, go vet, unit tests, tmux integration tests (Linux)
 make build   # cross-compiles ./tex for the host OS and architecture
+make dist    # cross-compiles dist/tex-{darwin,linux}-{amd64,arm64} (git-ignored)
 ```
+
+`./tex` only runs on the OS that built it. To install on another machine, copy the matching `dist/tex-<os>-<arch>` binary instead.
+
+`.github/workflows/build.yml` runs `make test` and `make dist` on every push to `master` and on `v*` tags. Only a `v*` tag publishes the binaries, as a GitHub Release with the four `tex-<os>-<arch>` files attached.
 
 Integration tests build `tex`, run it in temporary directories against an isolated tmux server (`TMUX_TMPDIR`), and replace `vim`, `opencode`, `lazygit`, `npm`, `php` and `tail` with stubs that log their arguments. Add a case there for any change to session creation, detection, or `.tex.yml` handling.
 
